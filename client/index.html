@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>סוכן רגע גרפי</title>
+<!--
+  צ'אט לבדיקת הסוכן (עברית, RTL). מדבר עם ה-endpoints של החוזה:
+    POST /agent/threads, POST /agent/threads/{id}/messages, GET /agent/threads/{id}
+  כל הטקסטים מוצגים עם textContent (לא innerHTML), כדי שתוכן שהמשתמשת או הגרפיקאיות כתבו לא יופעל כקוד.
+  אישורים ובחירות הם כפתורים בלבד. טקסט חופשי יכול לבקש ניסוח מחדש, לבטל, או לענות על שאלה.
+-->
+<style>
+  :root {
+    --bg: #f4f5f7; --card: #ffffff; --text: #1d2330; --muted: #667085; --line: #e1e4ea;
+    --brand: #5b3df5; --brand-text: #ffffff; --agent: #eef0ff; --user: #e7f6ee;
+    --danger: #b42318; --warn-bg: #fff4e5; --warn-text: #8a4b00; --ok: #067647;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12141a; --card: #1b1e27; --text: #eceff5; --muted: #98a2b3; --line: #2c3140;
+      --brand: #8b7bff; --brand-text: #12141a; --agent: #242848; --user: #17352a;
+      --danger: #ff8a80; --warn-bg: #3a2c12; --warn-text: #ffcf8a; --ok: #6ce9a6;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe UI", Arial, sans-serif;
+         font-size: 16px; line-height: 1.5; }
+  .app { max-width: 760px; margin: 0 auto; min-height: 100vh; display: flex; flex-direction: column; padding: 0 16px; }
+  header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; padding: 14px 0; }
+  h1 { font-size: 1.15rem; margin: 0; }
+  .tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  select, button, input, textarea { font: inherit; color: inherit; }
+  select, .btn { border: 1px solid var(--line); background: var(--card); border-radius: 10px; padding: 8px 12px; cursor: pointer; }
+  .btn:hover { border-color: var(--brand); }
+  .btn.primary { background: var(--brand); color: var(--brand-text); border-color: var(--brand); font-weight: 600; }
+  .btn.danger { color: var(--danger); }
+  .btn:disabled, textarea:disabled { opacity: .5; cursor: not-allowed; }
+  .mode { font-size: .85rem; color: var(--muted); }
+  #chat { flex: 1; display: flex; flex-direction: column; gap: 10px; padding: 8px 0 16px; }
+  .bubble { max-width: 88%; padding: 10px 14px; border-radius: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .bubble.agent { background: var(--agent); align-self: flex-start; border-start-start-radius: 4px; }
+  .bubble.user { background: var(--user); align-self: flex-end; border-start-end-radius: 4px; }
+  .divider { text-align: center; color: var(--muted); font-size: .85rem; margin: 6px 0; }
+  .hint { color: var(--muted); text-align: center; padding: 24px 8px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 12px; }
+  .panel { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; margin-bottom: 10px; }
+  .panel h2 { font-size: 1rem; margin: 0 0 8px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 6px 0; }
+  .kv dt { color: var(--muted); } .kv dd { margin: 0; overflow-wrap: anywhere; }
+  .cards { display: grid; gap: 10px; }
+  .card { border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+  .card.best { border-color: var(--brand); border-width: 2px; }
+  .badge { display: inline-block; font-size: .75rem; background: var(--brand); color: var(--brand-text); border-radius: 999px; padding: 1px 8px; margin-inline-start: 6px; }
+  .warn { background: var(--warn-bg); color: var(--warn-text); border-radius: 10px; padding: 8px 12px; margin: 8px 0; }
+  .error { background: var(--warn-bg); color: var(--danger); border-radius: 10px; padding: 8px 12px; margin-bottom: 8px; }
+  .rewrite { display: grid; gap: 8px; margin-top: 10px; }
+  .rewrite textarea { border: 1px solid var(--line); background: var(--bg); border-radius: 10px; padding: 8px 10px; color: var(--text); resize: vertical; }
+  form.edit { display: grid; gap: 8px; margin-top: 10px; }
+  form.edit label { display: grid; gap: 2px; font-size: .9rem; color: var(--muted); }
+  form.edit input, form.edit select, form.edit textarea { border: 1px solid var(--line); background: var(--bg); border-radius: 8px; padding: 8px; color: var(--text); }
+  .composer { position: sticky; bottom: 0; background: var(--bg); padding: 8px 0 16px; }
+  .composer form { display: flex; gap: 8px; }
+  .composer textarea { flex: 1; resize: none; border: 1px solid var(--line); background: var(--card); border-radius: 12px; padding: 10px 12px; min-height: 46px; max-height: 140px; }
+  details { margin: 0 0 16px; color: var(--muted); font-size: .85rem; }
+  pre { direction: ltr; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px; max-height: 260px; overflow: auto; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>סוכן רגע גרפי (בדיקה)</h1>
+    <div class="tools">
+      <label for="user" class="mode">משתמשת:</label>
+      <select id="user"><option value="user-1">משתמשת 1</option><option value="user-2">משתמשת 2</option></select>
+      <button class="btn" id="newThread" type="button">שיחה חדשה</button>
+      <button class="btn" id="reset" type="button" title="מאפס את האתר המזויף ואת כל השיחות">איפוס נתוני הדגמה</button>
+    </div>
+  </header>
+  <div class="mode" id="mode"></div>
+
+  <main id="chat" aria-live="polite"></main>
+  <div id="errorBox"></div>
+  <div id="pending"></div>
+
+  <div class="composer">
+    <form id="composer">
+      <textarea id="text" rows="1" placeholder="כתבי הודעה..." aria-label="הודעה"></textarea>
+      <button class="btn primary" id="send" type="submit">שליחה</button>
+    </form>
+  </div>
+  <details><summary>פרטים טכניים (התשובה האחרונה מהשרת)</summary><pre id="debug">—</pre></details>
+</div>
+
+<script>
+"use strict";
+
+// ---- מצב ----
+const state = { threadId: null, user: "user-1", busy: false, blocked: false, finished: false };
+const el = (id) => document.getElementById(id);
+const CATEGORY_LABELS = { logo: "לוגו", flyer: "פלייר", banner: "באנר", social: "רשתות חברתיות", video: "וידאו", ad: "פרסומת", other: "אחר" };
+const ERROR_TEXT = {
+  UNAUTHORIZED: "נראה שלא התחברתם. אפשר להתחבר ולנסות שוב.", FORBIDDEN: "השיחה הזאת שייכת למשתמשת אחרת, ולכן אי אפשר לפתוח אותה.", NOT_FOUND: "לא מצאתי את השיחה.",
+  BUSY: "עוד רגע, הפעולה הקודמת עדיין מסתיימת. אפשר לנסות שוב בעוד שנייה.", STALE_INTERRUPT: "המצב השתנה בינתיים, הצגתי את העדכני.",
+  LIMIT_REACHED: "הגעתם למספר השיחות החדשות להיום. אפשר להמשיך מחר.", TEXT_BLOCKED: "כדי להמשיך בשיחה הזאת אפשר להשתמש בכפתורים.",
+  TASK_FINISHED: "סיימנו, אפשר להתחיל שיחה חדשה.", LLM_UNAVAILABLE: "הייתה תקלה קטנה בצד שלי ולא הצלחתי לענות. אפשר לנסות שוב בעוד רגע. (הסיבה המדויקת מופיעה ב'פרטים טכניים' בתחתית.)",
+  THREAD_LOST: "השיחה הקודמת כבר לא קיימת בשרת (למשל אחרי הפעלה מחדש). אפשר לשלוח את ההודעה שוב ותיפתח שיחה חדשה.",
+  UNSENT_CHANGE: "עוד לא פרסמתי כלום. יש בתיבה בקשת שינוי שלא נשלחה: אפשר ללחוץ על 'ניסוח מחדש' כדי לבצע אותה, או למחוק את הטקסט ואז לאשר.",
+  UNSAVED_EDIT: "עוד לא פרסמתי כלום. יש עריכה ידנית שלא נשמרה: אפשר ללחוץ על 'שמירת העריכה' ואז לאשר.",
+  LLM_QUOTA:"השימוש החינמי במודל הגיע למכסה זמנית, ולכן אי אפשר לענות כרגע. אפשר לנסות שוב בעוד כמה דקות, ואם זה חוזר, להמשיך מאוחר יותר.",
+  VALIDATION_ERROR: "משהו בהודעה לא תקין, אפשר לבדוק ולנסות שוב.", INTERNAL_ERROR: "משהו השתבש אצלנו. אפשר לנסות שוב."
+};
+
+// ---- עזרי DOM (תמיד textContent, בלי innerHTML) ----
+function h(tag, props = {}, children = []) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key === "text") node.textContent = value;
+    else if (key === "class") node.className = value;
+    else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+    else node.setAttribute(key, value);
+  }
+  for (const child of [].concat(children)) if (child) node.append(child);
+  return node;
+}
+function button(label, onClick, kind = "") {
+  return h("button", { type: "button", class: "btn " + kind, text: label, onclick: onClick });
+}
+const money = (v) => (v === null || v === undefined || v === "" ? "לא צוין" : v + " ₪");
+const orNone = (v) => (v === null || v === undefined || v === "" ? "לא צוין" : v);
+
+// ---- תקשורת עם השרת ----
+async function api(method, path, body) {
+  const response = await fetch(path, {
+    method, headers: { "Content-Type": "application/json", "X-Dev-User": state.user },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const json = await response.json();
+  el("debug").textContent = JSON.stringify(json, null, 2);
+  if (!response.ok) throw json.error || { code: "INTERNAL_ERROR", message: "תקלה" };
+  return json.data;
+}
+function showError(error) {
+  const text = ERROR_TEXT[error.code] || error.message || "שגיאה";
+  el("errorBox").replaceChildren(h("div", { class: "error", role: "alert", text }));
+}
+const clearError = () => el("errorBox").replaceChildren();
+
+function setBusy(value) {
+  state.busy = value;
+  el("send").disabled = value || state.blocked;
+  el("text").disabled = value || state.blocked;
+  document.querySelectorAll("#pending button").forEach((b) => (b.disabled = value));
+}
+function rememberThread() {
+  try { state.threadId ? localStorage.setItem("thread:" + state.user, state.threadId) : localStorage.removeItem("thread:" + state.user); } catch (e) { /* אין אחסון: מדלגים */ }
+}
+
+// ---- הצגת הצ'אט ----
+function addBubble(role, text) {
+  el("chat").append(h("div", { class: "bubble " + role, text }));
+  window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
+}
+function renderEmpty() {
+  const chips = h("div", { class: "chips" }, [
+    button("פרסום מודעה", () => send('אני צריכה לוגו לחנות פרחים, עד 800 ש"ח, עד סוף החודש')),
+    button("בחירת גרפיקאית", () => send("תעזרי לי לבחור גרפיקאית מההצעות")),
+    button("נושא לא קשור", () => send("מה מזג האוויר מחר?")),
+  ]);
+  el("chat").replaceChildren(h("div", { class: "hint" }, [h("div", { text: "היי, אפשר לכתוב לי בקשה בחופשיות, או להתחיל מאחת הדוגמאות:" }), chips]));
+}
+
+// ---- פאנל ההחלטה הממתינה (כפתורים) ----
+function renderPending(pending, notice, taskStatus) {
+  const box = el("pending");
+  box.replaceChildren();
+  state.blocked = !!notice;
+  state.finished = taskStatus === "done" || taskStatus === "cancelled";
+  if (notice) box.append(h("div", { class: "warn", text: notice }));
+  if (state.finished && !pending) box.append(h("div", { class: "warn", text: "סיימנו. הודעה חדשה תפתח שיחה חדשה." }));
+  if (pending) box.append(buildPanel(pending));
+  setBusy(false);
+}
+
+function decide(pending, action, payload = {}) {
+  return act(() => api("POST", `/agent/threads/${state.threadId}/messages`,
+    { type: "decision", interrupt_id: pending.interrupt_id, action, payload }));
+}
+
+function buildPanel(p) {
+  const d = p.data || {};
+  const cancel = () => button("ביטול", () => decide(p, "cancel"), "danger");
+  switch (p.kind) {
+    case "ask_missing":
+      return h("div", { class: "panel" }, [h("h2", { text: "עוד פרט קטן" }),
+        h("div", { text: "אפשר לכתוב את הפרט החסר בתיבה למטה." }), h("div", { class: "actions" }, [cancel()])]);
+    case "approve_ad": return approvalPanel(p, cancel);
+    case "choose_job":
+      return h("div", { class: "panel" }, [h("h2", { text: "באיזו מודעה לעסוק?" }),
+        h("div", { class: "actions" }, [...(d.jobs || []).map((j) => button(j.title, () => decide(p, "choose_job", { job_id: j.id }))), cancel()])]);
+    case "select_designer": return designerPanel(p, cancel);
+    case "reject_others":
+      return h("div", { class: "panel" }, [h("h2", { text: `לדחות גם את ${d.count} ההצעות האחרות?` }),
+        h("div", { class: "warn", text: "כדאי לדעת: את הדחייה אי אפשר לבטל, ולא יהיה אפשר לבחור בהצעות האלה אחר כך." }),
+        h("div", { class: "actions" }, [button("כן, לדחות את האחרות", () => decide(p, "reject_others"), "primary"),
+          button("להשאיר אותן", () => decide(p, "keep_others"))])]);
+    case "retry_publish": case "retry_accept":
+      return h("div", { class: "panel" }, [h("h2", { text: "לא הצלחתי לוודא אם הפעולה הצליחה" }),
+        h("div", { class: "actions" }, [button("לנסות שוב", () => decide(p, "retry"), "primary"), cancel()])]);
+    default:
+      return h("div", { class: "panel", text: "שאלה ממתינה: " + p.kind });
+  }
+}
+
+function approvalPanel(p, cancel) {
+  const d = p.data, draft = d.draft || {};
+  const panel = h("div", { class: "panel" }, [
+    h("h2", { text: "ההצעה שלי למודעה" }),
+    h("dl", { class: "kv" }, [
+      h("dt", { text: "כותרת" }), h("dd", { text: orNone(draft.title) }),
+      h("dt", { text: "תיאור" }), h("dd", { text: orNone(draft.description) }),
+      h("dt", { text: "קטגוריה" }), h("dd", { text: CATEGORY_LABELS[draft.category] || "לא צוין" }),
+      h("dt", { text: "תקציב" }), h("dd", { text: money(draft.budget) }),
+      h("dt", { text: "מועד" }), h("dd", { text: draft.deadline ? String(draft.deadline).slice(0, 10) : "לא צוין" }),
+    ]),
+    h("div", { class: "mode", text: `ניסוחים מחדש שנותרו: ${d.revisions_left}` }),
+  ]);
+  // אישור ופרסום נחסם כשיש שינוי שעוד לא נשלח (טקסט בתיבת התיקון, או עריכה ידנית שלא נשמרה),
+  // כדי שלא תפורסם בטעות הגרסה הישנה. פרסום הוא פעולה שאי אפשר לבטל מכאן.
+  const approve = () => {
+    const unsent = panel.querySelector(".rewrite textarea");
+    if (unsent && unsent.value.trim()) { showError({ code: "UNSENT_CHANGE" }); unsent.focus(); return; }
+    if (panel.querySelector("form.edit[data-dirty]")) { showError({ code: "UNSAVED_EDIT" }); return; }
+    decide(p, "approve");
+  };
+  const actions = h("div", { class: "actions" }, [button("אישור ופרסום", approve, "primary")]);
+  // ניסוח מחדש: תיבת טקסט קבועה (בלי חלון קופץ) לכתיבת מה לשנות, וכפתור ניסוח מחדש לידה.
+  if (p.allowed_actions.includes("rewrite")) {
+    const note = h("textarea", { rows: "2", "aria-label": "מה לשנות בניסוח", placeholder: "מה לשנות? למשל: יותר חם ומקצועי, קצר יותר, לשנות את התקציב ל-900" });
+    const rewrite = button("ניסוח מחדש", () => {
+      if (!note.value.trim()) { note.focus(); return; }
+      decide(p, "rewrite", { note: note.value.trim() });
+    });
+    // Enter שולח את בקשת התיקון (Shift+Enter לשורה חדשה). הוא אף פעם לא מאשר ולא מפרסם.
+    note.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); rewrite.click(); }
+    });
+    panel.append(h("div", { class: "rewrite" }, [note, rewrite]));
+  } else {
+    panel.append(h("div", { class: "warn", text: "ניסחנו כבר כמה פעמים. עכשיו אפשר לערוך ידנית, לאשר או לבטל." }));
+  }
+  actions.append(button("עריכה ידנית", () => { if (!panel.querySelector("form.edit")) panel.append(editForm(p, draft)); }), cancel());
+  panel.append(actions);
+  return panel;
+}
+
+function editForm(p, draft) {
+  const field = (label, control) => h("label", {}, [h("span", { text: label }), control]);
+  const title = h("input", { value: draft.title || "" });
+  const description = h("textarea", { rows: "3" }); description.value = draft.description || "";
+  const category = h("select", {}, Object.entries(CATEGORY_LABELS).map(([v, l]) => h("option", { value: v, text: l })));
+  category.value = draft.category || "other";
+  const budget = h("input", { type: "number", min: "0", value: draft.budget ?? "" });
+  const deadline = h("input", { type: "date", value: draft.deadline ? String(draft.deadline).slice(0, 10) : "" });
+  return h("form", { class: "edit", oninput: (e) => e.currentTarget.setAttribute("data-dirty", "1"), onsubmit: (e) => {
+    e.preventDefault();
+    const fields = { title: title.value.trim(), description: description.value.trim(), category: category.value,
+      budget: budget.value === "" ? null : Number(budget.value),
+      deadline: deadline.value ? deadline.value + "T12:00:00+00:00" : null };
+    decide(p, "edit", { fields });
+  } }, [field("כותרת", title), field("תיאור", description), field("קטגוריה", category), field("תקציב (₪)", budget),
+        field("מועד", deadline), h("div", { class: "actions" }, [h("button", { type: "submit", class: "btn primary", text: "שמירת העריכה" })])]);
+}
+
+function designerPanel(p, cancel) {
+  const d = p.data;
+  const cards = (d.proposals || []).map((prop) => {
+    const best = prop.id === d.best_id;
+    return h("div", { class: "card" + (best ? " best" : "") }, [
+      h("strong", { text: orNone(prop.display_name) }), best ? h("span", { class: "badge", text: "מומלצת" }) : null,
+      h("dl", { class: "kv" }, [
+        h("dt", { text: "מחיר" }), h("dd", { text: money(prop.price) }),
+        h("dt", { text: "זמן אספקה" }), h("dd", { text: prop.delivery_hours ? prop.delivery_hours + " שעות" : "לא צוין" }),
+        h("dt", { text: "קטגוריות" }), h("dd", { text: (prop.categories || []).map((c) => CATEGORY_LABELS[c] || c).join(", ") || "לא צוין" }),
+        h("dt", { text: "הודעה" }), h("dd", { text: orNone(prop.message) }),
+        h("dt", { text: "אודות" }), h("dd", { text: orNone(prop.bio) }),
+      ]),
+      button("בחירה", () => decide(p, "select", { proposal_id: prop.id }), best ? "primary" : ""),
+    ]);
+  });
+  return h("div", { class: "panel" }, [h("h2", { text: "בחירת גרפיקאית" }), h("div", { class: "cards" }, cards), h("div", { class: "actions" }, [cancel()])]);
+}
+
+// ---- פעולות ----
+async function act(call) {
+  if (state.busy) return;
+  clearError(); setBusy(true);
+  // חיווי המתנה, כדי שקריאה ארוכה למודל לא תיראה כמו תקיעה.
+  const typing = h("div", { class: "bubble agent", text: "רגע, עובד על זה..." });
+  el("chat").append(typing);
+  try {
+    const data = await call();
+    typing.remove();
+    applyResponse(data);
+  } catch (error) {
+    typing.remove();
+    // השיחה לא קיימת בשרת (למשל אחרי הפעלה מחדש): שוכחים אותה, כדי שההודעה הבאה תפתח שיחה חדשה.
+    if (error.code === "NOT_FOUND") {
+      state.threadId = null; state.finished = false; state.blocked = false; rememberThread();
+      el("pending").replaceChildren();
+      showError({ code: "THREAD_LOST" });
+    } else {
+      showError(error);
+    }
+    setBusy(false);
+    if (error.code === "STALE_INTERRUPT" || error.code === "BUSY") refresh();
+  }
+}
+
+function applyResponse(data) {
+  if (data.thread_id) { state.threadId = data.thread_id; rememberThread(); }
+  if (el("chat").querySelector(".hint")) el("chat").replaceChildren();
+  for (const reply of data.replies || []) addBubble("agent", reply.text);
+  renderPending(data.pending_action, data.notice, data.task_status);
+}
+
+async function send(text) {
+  if (!text.trim() || state.busy) return;
+  if (state.finished) newThread(false);
+  if (el("chat").querySelector(".hint")) el("chat").replaceChildren();
+  addBubble("user", text);
+  el("text").value = "";
+  await act(() => state.threadId
+    ? api("POST", `/agent/threads/${state.threadId}/messages`, { type: "text", text })
+    : api("POST", "/agent/threads", { text }));
+}
+
+function newThread(clearChat = true) {
+  state.threadId = null; state.finished = false; state.blocked = false; rememberThread();
+  el("pending").replaceChildren(); clearError();
+  if (clearChat) renderEmpty(); else el("chat").append(h("div", { class: "divider", text: "— שיחה חדשה —" }));
+  setBusy(false);
+}
+
+// טוענת שיחה קיימת מהשרת (אחרי רענון דף, או כשהמצב השתנה) ומציגה את ההיסטוריה וההחלטה הממתינה.
+async function refresh() {
+  if (!state.threadId) return renderEmpty();
+  try {
+    const data = await api("GET", `/agent/threads/${state.threadId}`);
+    el("chat").replaceChildren();
+    for (const m of data.history) addBubble(m.role === "user" ? "user" : "agent", m.text);
+    renderPending(data.pending_action, null, data.task_status);
+  } catch (error) {
+    state.threadId = null; rememberThread(); renderEmpty();
+  }
+}
+
+// ---- אתחול ----
+el("composer").addEventListener("submit", (e) => { e.preventDefault(); send(el("text").value); });
+el("text").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(el("text").value); } });
+el("newThread").addEventListener("click", () => newThread(true));
+el("reset").addEventListener("click", async () => {
+  try { await api("POST", "/dev/reset"); } catch (e) { showError(e); return; }
+  newThread(true);
+});
+el("user").addEventListener("change", () => {
+  state.user = el("user").value;
+  try { state.threadId = localStorage.getItem("thread:" + state.user); } catch (e) { state.threadId = null; }
+  el("pending").replaceChildren(); clearError(); refresh();
+});
+
+(async function init() {
+  try { const info = await (await fetch("/dev/info")).json(); el("mode").textContent = "מצב: " + info.mode + " | אתר מזויף (שום דבר לא מתפרסם באמת)"; } catch (e) { /* לא קריטי */ }
+  try { state.threadId = localStorage.getItem("thread:" + state.user); } catch (e) { state.threadId = null; }
+  refresh();
+})();
+</script>
+</body>
+</html>
